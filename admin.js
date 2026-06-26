@@ -1,63 +1,19 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.4/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.4/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, query, orderBy, deleteDoc, doc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.4/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, query, orderBy, deleteDoc, doc, serverTimestamp, setDoc, getDoc, where } from "https://www.gstatic.com/firebasejs/10.12.4/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.4/firebase-storage.js";
-import { firebaseConfig } from "./firebase-config.js";
-
-const loginBox=document.getElementById("loginBox"), adminBox=document.getElementById("adminBox"), listBox=document.getElementById("listBox"), logoutBtn=document.getElementById("logoutBtn");
-const loginMsg=document.getElementById("loginMsg"), saveMsg=document.getElementById("saveMsg"), adminList=document.getElementById("adminList"), adminStatus=document.getElementById("adminStatus");
-
-let app, auth, db, storage;
-
-function init(){
-  if(firebaseConfig.apiKey.includes("PUT_")){
-    loginMsg.textContent="لم يتم وضع بيانات Firebase بعد. افتحي firebase-config.js وضعي بيانات المشروع.";
-    return false;
-  }
-  app=initializeApp(firebaseConfig); auth=getAuth(app); db=getFirestore(app); storage=getStorage(app); return true;
-}
-
-async function loadList(){
-  const snap=await getDocs(query(collection(db,"archive_items"), orderBy("createdAt","desc")));
-  adminStatus.textContent=`${snap.size} عنصر`;
-  adminList.innerHTML=snap.docs.map(d=>{
-    const x=d.data();
-    return `<div class="adminRow"><div><b>${x.title}</b><br><small>${x.type||""} - ${x.location||""} - ${x.date||""}</small></div><button data-id="${d.id}">حذف</button></div>`;
-  }).join("") || "<p>لا يوجد محتوى منشور.</p>";
-  adminList.querySelectorAll("button").forEach(btn=>btn.onclick=async()=>{if(confirm("حذف هذا العنصر؟")){await deleteDoc(doc(db,"archive_items",btn.dataset.id));loadList();}});
-}
-
-if(init()){
-  onAuthStateChanged(auth,user=>{
-    loginBox.classList.toggle("hidden",!!user);
-    adminBox.classList.toggle("hidden",!user);
-    listBox.classList.toggle("hidden",!user);
-    logoutBtn.classList.toggle("hidden",!user);
-    if(user) loadList();
-  });
-
-  document.getElementById("loginForm").addEventListener("submit",async e=>{
-    e.preventDefault(); loginMsg.textContent="جاري الدخول...";
-    try{await signInWithEmailAndPassword(auth,email.value,password.value); loginMsg.textContent="";}catch(err){loginMsg.textContent="تعذر الدخول: تأكدي من البريد وكلمة المرور.";}
-  });
-
-  logoutBtn.onclick=()=>signOut(auth);
-
-  document.getElementById("contentForm").addEventListener("submit",async e=>{
-    e.preventDefault(); saveMsg.textContent="جاري الحفظ...";
-    try{
-      let fileUrl="";
-      const f=document.getElementById("file").files[0];
-      if(f){
-        const safeName = `${Date.now()}-${f.name.replaceAll(" ","-")}`;
-        const fileRef = ref(storage, `archive/${safeName}`);
-        await uploadBytes(fileRef, f);
-        fileUrl = await getDownloadURL(fileRef);
-      }
-      await addDoc(collection(db,"archive_items"),{
-        title:title.value,date:date.value,location:location.value,region:region.value,type:type.value,desc:desc.value,fileUrl,createdAt:serverTimestamp()
-      });
-      e.target.reset(); saveMsg.textContent="تم الحفظ والنشر بنجاح."; loadList();
-    }catch(err){saveMsg.textContent="حدث خطأ أثناء الحفظ: "+err.message;}
-  });
+import { firebaseConfig, adminEmails } from "./firebase-config.js";
+let app,auth,db,storage,currentUser,sections=[];function isAdmin(u){return u&&adminEmails.map(e=>e.toLowerCase()).includes(u.email.toLowerCase())}
+function init(){if(firebaseConfig.apiKey.includes("PUT_")){loginMsg.textContent="اربطي Firebase لتفعيل الإدارة.";return false}app=initializeApp(firebaseConfig);auth=getAuth(app);db=getFirestore(app);storage=getStorage(app);return true}
+async function upload(file,folder){if(!file)return "";const r=ref(storage,`${folder}/${Date.now()}-${file.name.replaceAll(" ","-")}`);await uploadBytes(r,file);return await getDownloadURL(r)}
+async function loadSettings(){const s=await getDoc(doc(db,"site_settings","main"));if(s.exists()){setTitle.value=s.data().title||"";setSubtitle.value=s.data().subtitle||"";setAbout.value=s.data().about||""}}
+async function loadSections(){const snap=await getDocs(query(collection(db,"sections"),orderBy("createdAt","desc")));sections=snap.docs.map(d=>({id:d.id,...d.data()}));sectionsStatus.textContent=`${sections.length} قسم`;adminSections.innerHTML=sections.map(x=>`<div class="adminRow"><div><b>${x.name}</b><br><small>${x.desc||""}</small></div><button class="delete" data-sec="${x.id}">حذف</button></div>`).join("")||"<p>لا توجد أقسام.</p>";sectionSelect.innerHTML=sections.map(x=>`<option value="${x.name}">${x.name}</option>`).join("")||"<option>عام</option>";document.querySelectorAll("[data-sec]").forEach(b=>b.onclick=async()=>{if(confirm("حذف القسم؟")){await deleteDoc(doc(db,"sections",b.dataset.sec));loadSections()}})}
+async function loadItems(){const snap=await getDocs(query(collection(db,"archive_items"),where("status","==","approved"),orderBy("createdAt","desc")));publishedStatus.textContent=`${snap.size} منشور`;publishedList.innerHTML=snap.docs.map(d=>{const x=d.data();return `<div class="adminRow"><div><b>${x.title}</b><br><small>${x.sectionName||""} - ${x.type||""} - ${x.location||""}</small></div><button class="delete" data-id="${d.id}">حذف</button></div>`}).join("")||"<p>لا يوجد محتوى.</p>";document.querySelectorAll("[data-id]").forEach(b=>b.onclick=async()=>{if(confirm("حذف المحتوى؟")){await deleteDoc(doc(db,"archive_items",b.dataset.id));loadItems()}})}
+async function refresh(){await loadSettings();await loadSections();await loadItems()}
+if(init()){onAuthStateChanged(auth,u=>{currentUser=u;loginBox.classList.toggle("hidden",!!u);logoutBtn.classList.toggle("hidden",!u);if(!u)return;if(!isAdmin(u)){loginMsg.textContent="هذا الحساب ليس إدارة.";return}adminPanel.classList.remove("hidden");refresh()});
+loginForm.onsubmit=async e=>{e.preventDefault();try{await signInWithEmailAndPassword(auth,email.value,password.value)}catch(err){loginMsg.textContent="تعذر الدخول"}};
+logoutBtn.onclick=()=>signOut(auth);
+settingsForm.onsubmit=async e=>{e.preventDefault();await setDoc(doc(db,"site_settings","main"),{title:setTitle.value,subtitle:setSubtitle.value,about:setAbout.value,updatedAt:serverTimestamp()},{merge:true});settingsMsg.textContent="تم حفظ إعدادات الواجهة."};
+sectionForm.onsubmit=async e=>{e.preventDefault();sectionMsg.textContent="جاري الحفظ...";const img=await upload(secFile.files[0],"sections");await addDoc(collection(db,"sections"),{name:secName.value,desc:secDesc.value,img:img||"doc.svg",createdAt:serverTimestamp()});sectionForm.reset();sectionMsg.textContent="تمت إضافة القسم.";loadSections()};
+contentForm.onsubmit=async e=>{e.preventDefault();saveMsg.textContent="جاري النشر...";const f=file.files[0];const fileUrl=await upload(f,"archive");await addDoc(collection(db,"archive_items"),{title:title.value,date:date.value,location:location.value,sectionName:sectionSelect.value,type:type.value,desc:desc.value,fileUrl,fileType:f?f.type:"",status:"approved",createdAt:serverTimestamp(),createdByEmail:currentUser.email});contentForm.reset();saveMsg.textContent="تم النشر.";loadItems()};
 }
